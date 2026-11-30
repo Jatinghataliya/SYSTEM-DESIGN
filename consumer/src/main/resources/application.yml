@@ -1,0 +1,43 @@
+spring:
+  application:
+    name: cdc-redis-sink
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5433/cdc_demo}
+    username: ${DB_USERNAME:cdc_user}
+    password: ${DB_PASSWORD:cdc_password}
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+    consumer:
+      group-id: ${KAFKA_GROUP_ID:redis-cdc-sink}
+      auto-offset-reset: earliest
+      enable-auto-commit: false
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+
+app:
+  kafka:
+    topic: ${KAFKA_TOPIC:cdc.public.customers}
+    partitions: ${KAFKA_TOPIC_PARTITIONS:3}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      show-components: always
+      show-details: always
+      probes:
+        enabled: true

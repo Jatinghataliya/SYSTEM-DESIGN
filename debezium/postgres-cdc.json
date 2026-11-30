@@ -1,0 +1,17 @@
+{
+  "connector.class": "io.debezium.connector.postgresql.PostgresConnector",
+  "database.hostname": "postgres",
+  "database.port": "5432",
+  "database.user": "cdc_user",
+  "database.password": "cdc_password",
+  "database.dbname": "cdc_demo",
+  "topic.prefix": "cdc",
+  "plugin.name": "pgoutput",
+  "slot.name": "cdc_slot",
+  "publication.name": "cdc_publication",
+  "publication.autocreate.mode": "filtered",
+  "schema.include.list": "public",
+  "table.include.list": "public.customers",
+  "snapshot.mode": "initial",
+  "tombstones.on.delete": "false"
+}

@@ -1,0 +1,211 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-outbox}
+      POSTGRES_USER: ${POSTGRES_USER:-outbox}
+      # Local-development default only; override before exposing this service.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-outbox}
+    command:
+      - postgres
+      - -c
+      - wal_level=logical
+      - -c
+      - max_wal_senders=10
+      - -c
+      - max_replication_slots=10
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: transaction-outbox:local
+    environment:
+      DB_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-outbox}
+      DB_USERNAME: ${POSTGRES_USER:-outbox}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:-outbox}
+      SERVER_PORT: 8080
+    ports:
+      - "8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  consumer-db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ${CONSUMER_DB_NAME:-outbox_events}
+      POSTGRES_USER: ${CONSUMER_DB_USER:-consumer}
+      POSTGRES_PASSWORD: ${CONSUMER_DB_PASSWORD:-consumer}
+    ports:
+      - "5433:5432"
+    volumes:
+      - consumer_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  kafka:
+    image: apache/kafka:4.1.1
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: INTERNAL://:9092,CONTROLLER://:9093,EXTERNAL://:9094
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:9092,EXTERNAL://localhost:9094
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_NUM_PARTITIONS: 3
+    ports:
+      - "9094:9094"
+    volumes:
+      - kafka_data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+      start_period: 20s
+
+  debezium:
+    image: quay.io/debezium/connect:3.2.0.Final
+    environment:
+      BOOTSTRAP_SERVERS: kafka:9092
+      GROUP_ID: 1
+      CONFIG_STORAGE_TOPIC: debezium_connect_configs
+      OFFSET_STORAGE_TOPIC: debezium_connect_offsets
+      STATUS_STORAGE_TOPIC: debezium_connect_statuses
+      CONFIG_STORAGE_REPLICATION_FACTOR: 1
+      OFFSET_STORAGE_REPLICATION_FACTOR: 1
+      STATUS_STORAGE_REPLICATION_FACTOR: 1
+      KEY_CONVERTER: org.apache.kafka.connect.json.JsonConverter
+      VALUE_CONVERTER: org.apache.kafka.connect.json.JsonConverter
+      KEY_CONVERTER_SCHEMAS_ENABLE: "false"
+      VALUE_CONVERTER_SCHEMAS_ENABLE: "false"
+      REST_ADVERTISED_HOST_NAME: debezium
+    ports:
+      - "8083:8083"
+    depends_on:
+      kafka:
+        condition: service_healthy
+
+  mailpit:
+    image: axllent/mailpit:latest
+    ports:
+      - "1025:1025"
+      - "8025:8025"
+
+  event-consumer:
+    build:
+      context: ./consumer
+      dockerfile: Dockerfile
+    image: outbox-event-consumer:local
+    environment:
+      CONSUMER_DB_URL: jdbc:postgresql://consumer-db:5432/${CONSUMER_DB_NAME:-outbox_events}
+      CONSUMER_DB_USERNAME: ${CONSUMER_DB_USER:-consumer}
+      CONSUMER_DB_PASSWORD: ${CONSUMER_DB_PASSWORD:-consumer}
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      KAFKA_TOPIC: Order.events
+      KAFKA_CONSUMER_GROUP_ID: order-notification-service
+      MAIL_HOST: mailpit
+      MAIL_PORT: 1025
+      MAIL_SMTP_AUTH: "false"
+      MAIL_SMTP_STARTTLS: "false"
+      NOTIFICATION_RECIPIENT: ${NOTIFICATION_RECIPIENT:-test@example.com}
+    depends_on:
+      consumer-db:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      mailpit:
+        condition: service_started
+
+  register-connector:
+    image: python:3.13-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-outbox}
+      POSTGRES_USER: ${POSTGRES_USER:-outbox}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-outbox}
+    depends_on:
+      app:
+        condition: service_started
+      debezium:
+        condition: service_started
+    command:
+      - python
+      - -c
+      - |
+        import json
+        import os
+        import time
+        import urllib.error
+        import urllib.request
+
+        def wait_for(url):
+            for _ in range(120):
+                try:
+                    with urllib.request.urlopen(url, timeout=2):
+                        return
+                except (urllib.error.URLError, TimeoutError):
+                    time.sleep(2)
+            raise SystemExit(f"Timed out waiting for {url}")
+
+        wait_for("http://app:8080/actuator/health")
+        wait_for("http://debezium:8083/connectors")
+
+        config = {
+            "connector.class": "io.debezium.connector.postgresql.PostgresConnector",
+            "tasks.max": "1",
+            "database.hostname": "postgres",
+            "database.port": "5432",
+            "database.user": os.environ["POSTGRES_USER"],
+            "database.password": os.environ["POSTGRES_PASSWORD"],
+            "database.dbname": os.environ["POSTGRES_DB"],
+            "topic.prefix": "outbox",
+            "plugin.name": "pgoutput",
+            "slot.name": "outbox_slot",
+            "publication.name": "outbox_publication",
+            "publication.autocreate.mode": "filtered",
+            "table.include.list": "public.outbox_events",
+            "transforms": "outbox",
+            "transforms.outbox.type": "io.debezium.transforms.outbox.EventRouter",
+            "transforms.outbox.table.field.event.id": "id",
+            "transforms.outbox.table.field.event.key": "aggregateid",
+            "transforms.outbox.table.field.event.type": "type",
+            "transforms.outbox.table.field.event.payload": "payload",
+            "transforms.outbox.route.by.field": "aggregatetype",
+            "transforms.outbox.route.topic.replacement": "$${routedByValue}.events",
+            "transforms.outbox.table.expand.json.payload": "true",
+        }
+        request = urllib.request.Request(
+            "http://debezium:8083/connectors/outbox-connector/config",
+            data=json.dumps(config).encode(),
+            headers={"Content-Type": "application/json"},
+            method="PUT",
+        )
+        with urllib.request.urlopen(request, timeout=10) as response:
+            print(response.read().decode())
+
+volumes:
+  postgres_data:
+  consumer_data:
+  kafka_data:

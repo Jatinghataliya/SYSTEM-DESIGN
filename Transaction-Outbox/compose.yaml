@@ -108,6 +108,21 @@ services:
       kafka:
         condition: service_healthy
 
+  kafka-ui:
+    image: ghcr.io/kafbat/kafka-ui:latest
+    environment:
+      KAFKA_CLUSTERS_0_NAME: local
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9092
+      KAFKA_CLUSTERS_0_KAFKACONNECT_0_NAME: debezium
+      KAFKA_CLUSTERS_0_KAFKACONNECT_0_ADDRESS: http://debezium:8083
+    ports:
+      - "127.0.0.1:8085:8080"
+    depends_on:
+      kafka:
+        condition: service_healthy
+      debezium:
+        condition: service_started
+
   mailpit:
     image: axllent/mailpit:latest
     ports:

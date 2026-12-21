@@ -93,8 +93,8 @@ sequenceDiagram
     Mdb-->>Challenge: New request and active policy
     Challenge->>Quota: Check and increment request quota
     alt Rate check rejected or unavailable
-        Quota-->>Challenge: RateLimitExceededException
-        Challenge-->>Mgmt: Propagate rate-limit or dependency failure
+        Quota-->>Challenge: Reject request or report dependency failure
+        Challenge-->>Mgmt: Propagate rate-limit error
         Mgmt-->>Client: 429 or 503 ProblemDetail
     else Request allowed
         Quota-->>Challenge: Continue

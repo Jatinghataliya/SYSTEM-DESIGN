@@ -86,9 +86,8 @@ sequenceDiagram
     participant Ddb as "Delivery Database"
     participant Provider as "Stub Message Provider"
 
-    Note over Client,Mgmt: Client obtains a scoped JWT from the OIDC provider before this request
     Client->>Mgmt: POST /api/v1/challenges with JWT and Idempotency-Key
-    Mgmt->>Challenge: CreateChallengeCommand
+    Mgmt->>Challenge: Validate JWT then delegate CreateChallengeCommand
     Challenge->>Mdb: Check idempotency and load active policy
     Mdb-->>Challenge: New request and active policy
     Challenge->>Quota: Check and increment request quota

@@ -92,12 +92,16 @@ sequenceDiagram
     Client->>Mgmt: POST /api/v1/challenges with JWT and Idempotency-Key
     Mgmt->>Mgmt: Validate signature, issuer, audience, scope, and tenant
     Mgmt->>Challenge: CreateChallengeCommand
+    Challenge->>Mdb: Check idempotency and load active policy
+    Mdb-->>Challenge: New request and active policy
     Challenge->>Quota: Check and increment request quota
     alt Rate limit exceeded
-        Quota-->>Mgmt: Reject request
+        Quota-->>Challenge: RateLimitExceededException
+        Challenge-->>Mgmt: Propagate rate-limit failure
         Mgmt-->>Client: 429 ProblemDetail
     else Rate limiter unavailable
-        Quota-->>Mgmt: Dependency unavailable
+        Quota-->>Challenge: RateLimiterUnavailableException
+        Challenge-->>Mgmt: Propagate dependency failure
         Mgmt-->>Client: 503 ProblemDetail
     else Request allowed
         Quota-->>Challenge: Continue
@@ -105,26 +109,45 @@ sequenceDiagram
         Mdb-->>Challenge: Challenge ID and expiry
         Challenge-->>Mgmt: CreateChallengeResult
         Mgmt-->>Client: 201 CreateChallengeResponse
-        Mdb-)Connect: Publish outbox change through PostgreSQL CDC
+        Connect->>Mdb: Read committed changes through logical replication
+        Mdb-->>Connect: Outbox record
         Connect-)Kafka: Publish OtpDeliveryRequested v1
         Kafka-)Delivery: Consume create or snapshot event
         Delivery->>Ddb: Claim event and check prior processing
-        alt Duplicate or expired event
-            Ddb-->>Delivery: Skip provider delivery
-        else New event
+        alt Event already delivered or expired
+            Ddb-->>Delivery: Skip duplicate delivery
+        else Existing processing lease is active
+            Ddb-->>Delivery: Return retry time
+            Delivery->>Delivery: Retry after lease expiry
+        else Claim acquired
             Ddb-->>Delivery: Claim acquired
             Delivery->>Delivery: Decrypt and validate payload
-            Delivery->>Provider: Send OTP with event ID
-            alt Provider accepts
-                Provider-->>Delivery: Provider reference
-                Delivery->>Ddb: Mark delivered
-            else Temporary provider failure
-                Delivery->>Ddb: Record failed attempt
-                Delivery->>Delivery: Retry with fixed backoff
-                alt Retry budget exhausted
-                    Delivery-)Kafka: Publish record to dead-letter topic
-                else Retry remains
-                    Delivery->>Provider: Attempt delivery again
+            alt Payload has expired
+                Delivery->>Ddb: Mark event expired
+            else Payload is current
+                Delivery->>Provider: Send OTP with event ID
+                alt Provider accepts
+                    Provider-->>Delivery: Provider reference
+                    Delivery->>Ddb: Mark delivered
+                else Temporary provider failure
+                    Provider-->>Delivery: Retryable failure
+                    Delivery->>Ddb: Record failed attempt
+                    loop Retry while needed, up to three times
+                        Delivery->>Delivery: Wait for fixed backoff
+                        Delivery->>Ddb: Reclaim failed event
+                        Ddb-->>Delivery: Claim acquired
+                        Delivery->>Provider: Retry delivery
+                        alt Provider accepts retry
+                            Provider-->>Delivery: Provider reference
+                            Delivery->>Ddb: Mark delivered
+                        else Retry fails
+                            Provider-->>Delivery: Retryable failure
+                            Delivery->>Ddb: Record failed attempt
+                        end
+                    end
+                    opt Retry budget exhausted
+                        Delivery-)Kafka: Publish event to dead-letter topic
+                    end
                 end
             end
         end

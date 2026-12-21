@@ -36,6 +36,79 @@ For local development, use the Compose stack and connector registration script b
 
 Production tenant and policy data is not seeded. An active tenant and a versioned policy for the selected purpose/channel must exist before the API can create a challenge. Policy configuration includes expiry, attempt limit, resend cooldown, and a tenant-scoped Redis creation quota; quota thresholds are intentionally not hardcoded. The local CDC smoke test seeds a dedicated development tenant and LOGIN/SMS policy.
 
+## Run locally
+
+The recommended local setup runs both services, their dependencies, and the complete CDC flow using the development-only Vault profile. You need JDK 21, Maven, Docker Desktop, and Windows PowerShell.
+
+1. Create the local environment file and replace every `REPLACE_WITH_...` value with a unique development value. Keep `.env` local; it is ignored by Git.
+
+   ```powershell
+   Copy-Item .env.example .env
+   ```
+
+   HMAC, scope-hash, and KEK values must be three independently generated 32-byte Base64 keys.
+
+2. Start PostgreSQL, Redis, Kafka, Kafka Connect, Keycloak, and dev-only Vault:
+
+   ```powershell
+   docker compose --env-file .env --profile vault-dev -f infra/local/docker-compose.yml up -d
+   ```
+
+3. Configure Vault and provision the local service secrets and AppRoles:
+
+   ```powershell
+   . .\scripts\Initialize-LocalVault.ps1
+   ```
+
+   See [Development-only Vault setup](#development-only-vault-setup) for what this does and the PowerShell execution-policy note.
+
+4. Build the project once:
+
+   ```powershell
+   mvn install -DskipTests
+   ```
+
+5. In a Management terminal, import non-secret settings and its AppRole, then start the service:
+
+   ```powershell
+   . .\scripts\Import-LocalEnv.ps1 -NonSecretOnly
+   . .\scripts\Import-VaultAppRole.ps1 -Service otp-management-service
+   $env:SPRING_PROFILES_ACTIVE = "vault"
+   mvn -pl services/otp-management-service spring-boot:run
+   ```
+
+6. In a second terminal, start Delivery and enable its Kafka listener:
+
+   ```powershell
+   . .\scripts\Import-LocalEnv.ps1 -NonSecretOnly
+   . .\scripts\Import-VaultAppRole.ps1 -Service delivery-service
+   $env:SPRING_PROFILES_ACTIVE = "vault"
+   $env:DELIVERY_KAFKA_ENABLED = "true"
+   mvn -pl services/delivery-service spring-boot:run
+   ```
+
+7. After Management has started and applied migrations, register the connector. Once both services and the connector are running, exercise the end-to-end flow:
+
+   ```powershell
+   .\scripts\Register-OtpOutboxConnector.ps1
+   .\scripts\Test-OtpCdcFlow.ps1
+   ```
+
+   The test uses a reserved fake phone number and a stub provider; it does not send an OTP.
+
+Management listens on `http://localhost:8081` and Delivery on `http://localhost:8082`. Check readiness from PowerShell:
+
+```powershell
+Invoke-RestMethod http://localhost:8081/actuator/health
+Invoke-RestMethod http://localhost:8082/actuator/health
+```
+
+Stop the local containers without deleting their data volumes:
+
+```powershell
+docker compose --env-file .env -f infra/local/docker-compose.yml down
+```
+
 ## Local configuration
 
 The local profile uses a development-only AES-GCM envelope encryptor. It is not a production KMS implementation. Select it explicitly; without a production key-provider/encryptor adapter, production startup fails closed.
@@ -138,39 +211,9 @@ The Vault listener uses TLS and the `file` storage backend. Initialize and unsea
 
 HashiCorp Vault's current releases use the Business Source License rather than an OSI-approved open-source license. Confirm that license is acceptable for your use before distributing or deploying it.
 
-```powershell
-$env:SPRING_PROFILES_ACTIVE = "local"
-mvn install -DskipTests
-mvn -pl services/otp-management-service spring-boot:run
-```
+The Compose stack provides PostgreSQL with logical WAL, Redis, Kafka, Debezium Kafka Connect, and a local-only Keycloak OIDC issuer. It initializes separate Management and Delivery databases plus an `otp_cdc` replication role. Flyway creates the outbox publication as the migration role; `otp_cdc` needs replication and read access but not database `CREATE` privileges. The local Keycloak realm provides signed JWTs with the tenant, audience, and scopes required by Management.
 
-The local CDC infrastructure uses PostgreSQL with logical WAL, Redis, Kafka, Debezium Kafka Connect, and a local-only Keycloak OIDC issuer:
-
-```powershell
-Copy-Item .env.example .env
-# Edit .env: replace all REPLACE values, choose an unused Keycloak admin password,
-# and supply three unique 32-byte Base64 keys.
-docker compose --env-file .env -f infra/local/docker-compose.yml up -d
-
-# In a terminal, load the local settings and run OTP Management to apply its migration.
-. .\scripts\Import-LocalEnv.ps1
-$env:SPRING_PROFILES_ACTIVE = "local"
-mvn install -DskipTests
-mvn -pl services/otp-management-service spring-boot:run
-
-# Once Management has started successfully, register and check the CDC connector.
-.\scripts\Register-OtpOutboxConnector.ps1
-
-# In another terminal, start Delivery with the same local KEK and Kafka settings.
-. .\scripts\Import-LocalEnv.ps1
-$env:SPRING_PROFILES_ACTIVE = "local"
-mvn -pl services/delivery-service spring-boot:run
-
-# After both services and the connector are RUNNING, exercise the complete CDC flow.
-.\scripts\Test-OtpCdcFlow.ps1
-```
-
-Compose initializes separate Management and Delivery databases plus an `otp_cdc` replication role. Flyway creates the outbox publication as the migration role; `otp_cdc` needs replication and read access but not database `CREATE` privileges. The local Keycloak realm provides signed JWTs with the tenant, audience, and scopes required by Management. The smoke test creates a short-lived local test-user password in memory, seeds the dedicated tenant/policy, sends a challenge request, and waits for the corresponding Delivery row to become `DELIVERED`. Its destination is a reserved fake number and the provider is a stub; no message is sent. The connector uses the existing publication, captures only `otp_management.otp_outbox`, and snapshots existing rows; expired snapshot events are dropped by Delivery. `docker compose logs -f connect` shows connector activity. `docker compose down` stops the local services without deleting their named data volumes.
+The smoke test creates a short-lived local test-user password in memory, seeds the dedicated tenant/policy, sends a challenge request, and waits for the corresponding Delivery row to become `DELIVERED`. The connector uses the existing publication, captures only `otp_management.otp_outbox`, and snapshots existing rows; expired snapshot events are dropped by Delivery. `docker compose logs -f connect` shows connector activity. Follow [Run locally](#run-locally) for the full startup and test sequence.
 
 The OTP Management API listens on port 8081; Delivery is configured for port 8082. The migration roles own their respective databases; configure production roles and grants separately.
 

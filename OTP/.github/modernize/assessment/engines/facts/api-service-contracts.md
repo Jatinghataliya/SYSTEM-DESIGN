@@ -76,7 +76,6 @@ Spring Boot's Jackson JSON support serializes the HTTP records. Kafka Connect us
 ```mermaid
 sequenceDiagram
     participant Client as "API Client"
-    participant IdP as "OIDC Provider"
     participant Mgmt as "Management API"
     participant Challenge as "Challenge Service"
     participant Quota as "Rate Limit Guard"
@@ -87,22 +86,16 @@ sequenceDiagram
     participant Ddb as "Delivery Database"
     participant Provider as "Stub Message Provider"
 
-    Client->>IdP: Obtain token with tenant and scopes
-    IdP-->>Client: Signed JWT
+    Note over Client,Mgmt: Client obtains a scoped JWT from the OIDC provider before this request
     Client->>Mgmt: POST /api/v1/challenges with JWT and Idempotency-Key
-    Mgmt->>Mgmt: Validate signature, issuer, audience, scope, and tenant
     Mgmt->>Challenge: CreateChallengeCommand
     Challenge->>Mdb: Check idempotency and load active policy
     Mdb-->>Challenge: New request and active policy
     Challenge->>Quota: Check and increment request quota
-    alt Rate limit exceeded
+    alt Rate check rejected or unavailable
         Quota-->>Challenge: RateLimitExceededException
-        Challenge-->>Mgmt: Propagate rate-limit failure
-        Mgmt-->>Client: 429 ProblemDetail
-    else Rate limiter unavailable
-        Quota-->>Challenge: RateLimiterUnavailableException
-        Challenge-->>Mgmt: Propagate dependency failure
-        Mgmt-->>Client: 503 ProblemDetail
+        Challenge-->>Mgmt: Propagate rate-limit or dependency failure
+        Mgmt-->>Client: 429 or 503 ProblemDetail
     else Request allowed
         Quota-->>Challenge: Continue
         Challenge->>Mdb: Commit challenge, idempotency, and encrypted outbox
@@ -114,11 +107,8 @@ sequenceDiagram
         Connect-)Kafka: Publish OtpDeliveryRequested v1
         Kafka-)Delivery: Consume create or snapshot event
         Delivery->>Ddb: Claim event and check prior processing
-        alt Event already delivered or expired
-            Ddb-->>Delivery: Skip duplicate delivery
-        else Existing processing lease is active
-            Ddb-->>Delivery: Return retry time
-            Delivery->>Delivery: Retry after lease expiry
+        alt Event is terminal or has an active lease
+            Ddb-->>Delivery: Skip duplicate or wait until retry time
         else Claim acquired
             Ddb-->>Delivery: Claim acquired
             Delivery->>Delivery: Decrypt and validate payload
@@ -132,19 +122,7 @@ sequenceDiagram
                 else Temporary provider failure
                     Provider-->>Delivery: Retryable failure
                     Delivery->>Ddb: Record failed attempt
-                    loop Retry while needed, up to three times
-                        Delivery->>Delivery: Wait for fixed backoff
-                        Delivery->>Ddb: Reclaim failed event
-                        Ddb-->>Delivery: Claim acquired
-                        Delivery->>Provider: Retry delivery
-                        alt Provider accepts retry
-                            Provider-->>Delivery: Provider reference
-                            Delivery->>Ddb: Mark delivered
-                        else Retry fails
-                            Provider-->>Delivery: Retryable failure
-                            Delivery->>Ddb: Record failed attempt
-                        end
-                    end
+                    Delivery->>Delivery: Retry up to three times with fixed backoff
                     opt Retry budget exhausted
                         Delivery-)Kafka: Publish event to dead-letter topic
                     end

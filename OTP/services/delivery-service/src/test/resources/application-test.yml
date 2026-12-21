@@ -1,0 +1,17 @@
+spring:
+  datasource:
+    url: jdbc:h2:mem:delivery;MODE=PostgreSQL;DB_CLOSE_DELAY=-1
+    username: sa
+    password: ""
+  flyway:
+    enabled: false
+  sql:
+    init:
+      mode: always
+
+delivery:
+  kafka:
+    enabled: false
+  security:
+    local-kek-base64: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+    local-encryption-key-id: test-kek-v1

@@ -1,0 +1,14 @@
+target/
+**/target/
+.idea/
+.vscode/
+*.iml
+*.log
+.env
+.env.*
+!.env.example
+.vault/
+infra/local/vault/private/
+infra/local/vault/tls/
+infra/local/vault/data/
+infra/local/vault/audit/

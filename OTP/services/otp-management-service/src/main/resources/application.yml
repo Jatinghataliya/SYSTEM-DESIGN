@@ -1,0 +1,54 @@
+spring:
+  application:
+    name: otp-management-service
+  cloud:
+    vault:
+      enabled: false
+  datasource:
+    url: ${OTP_DB_URL:jdbc:postgresql://localhost:5432/otp_management}
+    username: ${OTP_DB_USERNAME:otp_app}
+    password: ${OTP_DB_PASSWORD}
+  flyway:
+    enabled: true
+    schemas: otp_management
+    default-schema: otp_management
+    create-schemas: true
+    locations: classpath:db/migration
+    user: ${OTP_FLYWAY_USERNAME:otp_app}
+    password: ${OTP_FLYWAY_PASSWORD}
+    placeholders:
+      otpAppRole: ${OTP_DB_USERNAME:otp_app}
+      otpCdcRole: ${OTP_CDC_USERNAME:otp_cdc}
+  data:
+    redis:
+      host: ${OTP_REDIS_HOST:localhost}
+      port: ${OTP_REDIS_PORT:6379}
+
+server:
+  port: 8081
+
+otp:
+  jwt:
+    issuer-uri: ${OTP_JWT_ISSUER_URI}
+    jwk-set-uri: ${OTP_JWT_JWK_SET_URI}
+    audience: ${OTP_JWT_AUDIENCE}
+  security:
+    hmac-key-id: ${OTP_HMAC_KEY_ID:local-hmac-v1}
+    hmac-key-base64: ${OTP_HMAC_KEY_BASE64:}
+    scope-key-base64: ${OTP_SCOPE_KEY_BASE64:}
+    local-kek-base64: ${OTP_LOCAL_KEK_BASE64:}
+    local-encryption-key-id: ${OTP_LOCAL_ENCRYPTION_KEY_ID:local-development-key}
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+info:
+  app:
+    name: OTP Management Service
+    description: Owns OTP challenge lifecycle and verification

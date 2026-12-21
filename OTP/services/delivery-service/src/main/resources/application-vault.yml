@@ -1,0 +1,22 @@
+spring:
+  config:
+    import: vault:///secret/local/delivery-service
+  datasource:
+    username: ${DELIVERY_DB_USERNAME}
+    password: ${DELIVERY_DB_PASSWORD}
+  flyway:
+    user: ${DELIVERY_FLYWAY_USERNAME}
+    password: ${DELIVERY_FLYWAY_PASSWORD}
+  cloud:
+    vault:
+      enabled: true
+      uri: ${VAULT_URI:${VAULT_ADDR:http://localhost:8200}}
+      authentication: APPROLE
+      app-role:
+        role: delivery-service
+        role-id: ${VAULT_ROLE_ID}
+        secret-id: ${VAULT_SECRET_ID}
+      kv:
+        backend: secret
+        backend-version: 2
+      fail-fast: true

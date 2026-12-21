@@ -1,0 +1,57 @@
+spring:
+  application:
+    name: delivery-service
+  cloud:
+    vault:
+      enabled: false
+  datasource:
+    url: ${DELIVERY_DB_URL:jdbc:postgresql://localhost:5432/otp_delivery}
+    username: ${DELIVERY_DB_USERNAME:delivery_app}
+    password: ${DELIVERY_DB_PASSWORD}
+  flyway:
+    url: ${DELIVERY_FLYWAY_URL:${DELIVERY_DB_URL:jdbc:postgresql://localhost:5432/otp_delivery}}
+    user: ${DELIVERY_FLYWAY_USERNAME:${DELIVERY_DB_USERNAME:delivery_app}}
+    password: ${DELIVERY_FLYWAY_PASSWORD:${DELIVERY_DB_PASSWORD}}
+    placeholders:
+      deliveryAppRole: ${DELIVERY_DB_USERNAME:delivery_app}
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    consumer:
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      auto-offset-reset: earliest
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+
+server:
+  port: 8082
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+info:
+  app:
+    name: Delivery Service
+    description: Owns asynchronous message delivery and provider integrations
+
+delivery:
+  kafka:
+    enabled: ${DELIVERY_KAFKA_ENABLED:false}
+    topic: ${DELIVERY_KAFKA_TOPIC:otp.otp_management.otp_outbox}
+    group-id: ${DELIVERY_KAFKA_GROUP_ID:otp-delivery}
+    dead-letter-topic: ${DELIVERY_KAFKA_DLT_TOPIC:otp_management.otp_outbox.DLT}
+    retry-backoff-ms: ${DELIVERY_KAFKA_RETRY_BACKOFF_MS:1000}
+    retry-count: ${DELIVERY_KAFKA_RETRY_COUNT:3}
+  processing:
+    lease: ${DELIVERY_PROCESSING_LEASE:PT2M}
+  security:
+    local-kek-base64: ${OTP_LOCAL_KEK_BASE64:}
+    local-encryption-key-id: ${OTP_LOCAL_ENCRYPTION_KEY_ID:local-development-key}

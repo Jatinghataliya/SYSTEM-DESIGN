@@ -1,0 +1,23 @@
+spring:
+  config:
+    import: vault:///secret/local/otp-management-service
+  datasource:
+    username: ${OTP_DB_USERNAME}
+    password: ${OTP_DB_PASSWORD}
+  flyway:
+    user: ${OTP_FLYWAY_USERNAME}
+    password: ${OTP_FLYWAY_PASSWORD}
+  cloud:
+    vault:
+      enabled: true
+      uri: ${VAULT_URI:${VAULT_ADDR:http://localhost:8200}}
+      authentication: APPROLE
+      app-role:
+        role: otp-management-service
+        role-id: ${VAULT_ROLE_ID}
+        secret-id: ${VAULT_SECRET_ID}
+      kv:
+        backend: secret
+        backend-version: 2
+      fail-fast: true
+
